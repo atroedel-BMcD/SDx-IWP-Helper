@@ -2,7 +2,7 @@
 
 A Tampermonkey userscript for SDx work packages (IWPs). It bulk creates IWPs from a CSV, associates drawing lists with existing IWPs, highlights packages with superseded documents, downloads stamped PDF drawings as ZIP files, and helps replace superseded document associations with current revisions.
 
-The current userscript version is **0.10.6**. The script is in [SDx-WP-Stamped-Drawings.user.js](SDx-WP-Stamped-Drawings.user.js).
+The current userscript version is **0.10.7**. The script is in [SDx-WP-Stamped-Drawings.user.js](SDx-WP-Stamped-Drawings.user.js).
 
 ## Install
 
@@ -47,7 +47,7 @@ This workflow creates General Work Packages only. It does not add drawings or se
 
 The helper downloads one ZIP per work package, named `<work package name>_Stamped_Drawings.zip`. An override ZIP adds `_Including_Superseded` to the name. If one package fails, the helper reports that package's error and continues with the other selected packages. A package with superseded documents produces **no ZIP** unless the override was selected. If SDx cannot verify the superseded count, the package is blocked.
 
-Each controlled drawing list has a QR code for its work package's SDx detail page. Scan it while signed in to SDx to open the right panel and see the **live** Superseded Documents count. The count is not printed on the list and can change after the ZIP is downloaded. The QR code contains the SDx page address and work package ID, not a session token.
+Each controlled drawing list has a QR code for its work package's SDx detail page. Scan it while signed in to SDx to open the right panel and see the **live** Superseded Documents count. On a phone, set the browser zoom to 70% and refresh if the panel is hidden. The count is not printed on the list and can change after the ZIP is downloaded. The QR code contains the SDx page address and work package ID, not a session token.
 
 For an override download, the helper requires a downloadable PDF for every superseded document SDx reports. If any is missing, it stops that package without creating a ZIP. A package with no attached PDF drawings also produces no ZIP.
 

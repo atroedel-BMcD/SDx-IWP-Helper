@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SDX IWP Helper
 // @namespace    https://burnsmcd.com
-// @version      0.10.6
+// @version      0.10.7
 // @description  Bulk create and update work packages, associate drawing lists, stamp drawing ZIPs, and flag superseded revisions.
 // @match        https://*.intergraphsmartcloud.com/*
 // @grant        none
@@ -46,7 +46,7 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
   window.__sdxWpStampedDrawingsLoaded = true;
   try { if (window.self !== window.top) return; } catch (_) { return; }
 
-  const VERSION = '0.10.6';
+  const VERSION = '0.10.7';
   const BUTTON_ID = 'sdx-iwp-tools-button';
   const TOOLBAR_ID = 'sdx-iwp-helper-toolbar';
   const MENU_ID = 'sdx-iwp-helper-menu';
@@ -1738,6 +1738,9 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
       });
       page.drawText('Sign in to SDx to view it. The live count may change after this list is downloaded.', {
         x: qrTextLeft, y: 87, size: 9.5, font: regular, color: black
+      });
+      page.drawText('Phone: set browser zoom to 70% and refresh if the panel is hidden.', {
+        x: qrTextLeft, y: 69, size: 9.5, font: regular, color: black
       });
       page.drawText(`PAGE ${pageIndex + 1} OF ${pageCount}`, {
         x: tableRight - 92, y: 17, size: 8, font: regular, color: black
