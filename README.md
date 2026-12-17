@@ -2,7 +2,7 @@
 
 A Tampermonkey userscript for SDx work packages (IWPs). It bulk creates IWPs from a CSV, updates the status of selected IWPs, associates drawing lists with existing IWPs, highlights packages with superseded documents, downloads stamped PDF drawings as ZIP files, and helps replace superseded document associations with current revisions.
 
-The current userscript version is **0.11.1**. The script is in [SDx-WP-Stamped-Drawings.user.js](SDx-WP-Stamped-Drawings.user.js).
+The current userscript version is **0.11.2**. The script is in [SDx-WP-Stamped-Drawings.user.js](SDx-WP-Stamped-Drawings.user.js).
 
 ## Install
 
@@ -40,10 +40,10 @@ This workflow creates General Work Packages only. It does not add drawings or se
 
 ## Update the status of selected IWPs
 
-1. Open **Results: General Work Packages**. Use results that will still show the selected IWPs after their status changes so the helper can reopen them to verify the saves.
+1. Open **Results: General Work Packages**.
 2. Check the IWPs you want to update. Choose **IWP TOOLS** → **Bulk Update IWP Status**.
 3. Review the checked package names and choose **Planned**, **Active**, or **Executed**. Select **Apply status in SDx** to start the batch.
-4. Review the results in the IWP tools status panel. The helper skips IWPs already at the chosen status and IWPs whose SDx Update form disallows the change. If a save cannot be verified or the batch encounters another error, it stops at that package. Earlier verified changes remain saved. Check the named IWP in SDx before retrying.
+4. Review the results in the IWP tools status panel. The helper skips IWPs already at the chosen status and IWPs whose SDx Update form disallows the change. After saving, it checks the results grid and the saved SDx record for up to 12 seconds. If a save cannot be verified or the batch encounters another error, it stops at that package. Earlier verified changes remain saved. Check the named IWP in SDx before retrying.
 
 ## Download stamped drawings
 

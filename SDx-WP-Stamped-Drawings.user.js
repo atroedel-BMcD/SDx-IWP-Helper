@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SDX IWP Helper
 // @namespace    https://burnsmcd.com
-// @version      0.11.1
+// @version      0.11.2
 // @description  Bulk create work packages, update IWP status, associate drawings, stamp drawing ZIPs, and flag superseded revisions.
 // @match        https://*.intergraphsmartcloud.com/*
 // @grant        none
@@ -46,7 +46,7 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
   window.__sdxWpStampedDrawingsLoaded = true;
   try { if (window.self !== window.top) return; } catch (_) { return; }
 
-  const VERSION = '0.11.1';
+  const VERSION = '0.11.2';
   const BUTTON_ID = 'sdx-iwp-tools-button';
   const TOOLBAR_ID = 'sdx-iwp-helper-toolbar';
   const MENU_ID = 'sdx-iwp-helper-menu';
@@ -1546,8 +1546,83 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
     dialog.showModal();
   }
 
-  function workPackageStatusCode(option) {
-    return clean(option?.textContent).split(',', 1)[0].trim().toLowerCase();
+  function workPackageStatusCode(label) {
+    const code = clean(label).split(',', 1)[0].trim().toLowerCase();
+    return statuses.includes(code) ? code : '';
+  }
+
+  function workPackageRecordStatus(record) {
+    const codes = new Set();
+    for (const [name, value] of Object.entries(record || {})) {
+      if (!/^(?:(?:CI|SDA|SPF)_?)?(?:WorkPackage_?)?Status(?:Code|Name|Value|DisplayValue)?$/i.test(name)) continue;
+      const labels = typeof value === 'object' && value ? [value.Code, value.Name, value.Value, value.DisplayName, value.DisplayValue] : [value];
+      for (const label of labels) {
+        const code = workPackageStatusCode(label);
+        if (code) codes.add(code);
+      }
+    }
+    return codes.size === 1 ? [...codes][0] : '';
+  }
+
+  function workPackageGridStatus(findResultsRow) {
+    let row;
+    try { row = findResultsRow(); } catch (_) { return ''; }
+    const grid = row.closest('.k-grid');
+    if (!grid) return '';
+    const headers = [...grid.querySelectorAll('th')].filter(header =>
+      header.closest('.k-grid') === grid &&
+      /^(?:Work Package )?Status$/i.test(clean(header.querySelector('.k-column-title')?.textContent || header.textContent)));
+    if (headers.length === 1) {
+      const header = headers[0];
+      const statusRow = header.closest('.k-grid-header-locked') ? row :
+        [...grid.querySelectorAll('.k-grid-content tr[data-uid]')].find(candidate => candidate.dataset.uid === row.dataset.uid);
+      const indexAttribute = header.hasAttribute('data-kendo-grid-column-index')
+        ? 'data-kendo-grid-column-index' : 'aria-colindex';
+      const columnIndex = header.getAttribute(indexAttribute);
+      const indexedCell = columnIndex && [...(statusRow?.cells || [])].find(cell => cell.getAttribute(indexAttribute) === columnIndex);
+      const cell = indexedCell || statusRow?.cells[header.cellIndex];
+      const code = workPackageStatusCode(cell?.textContent);
+      if (code) return code;
+    }
+    return workPackageRecordStatus(rowData(row));
+  }
+
+  async function verifySavedWorkPackageStatus(wp, targetKey, readGridStatus) {
+    const token = tokenFromSession();
+    const filter = `Name eq '${wp.name.replace(/'/g, "''")}'`;
+    const params = new URLSearchParams({ '$format': 'json', '$top': '20', '$filter': filter });
+    const deadline = Date.now() + 12000;
+    let observedStatus = '';
+    let lookupError = '';
+    while (Date.now() < deadline) {
+      const gridStatus = readGridStatus?.();
+      if (gridStatus === targetKey) return;
+      if (gridStatus) observedStatus = gridStatus;
+      if (token) {
+        try {
+          const data = await apiJson(`${apiBase()}/WorkPackages?${params}`, token, wp.config, {
+            method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(Math.max(1, Math.min(2500, deadline - Date.now())))
+          });
+          lookupError = '';
+          const matches = (Array.isArray(data?.value) ? data.value : []).filter(record =>
+            clean(record.Name || record.CI_Name) === wp.name &&
+            (!wp.id || clean(record.OBID || record.Id || record.id) === clean(wp.id)) &&
+            (!record.SPFConfigUID || !wp.config || record.SPFConfigUID === wp.config));
+          if (matches.length === 1 && (wp.id || !data['@odata.nextLink'])) {
+            const savedStatus = workPackageRecordStatus(matches[0]);
+            if (savedStatus === targetKey) return;
+            if (savedStatus) observedStatus = savedStatus;
+          }
+        } catch (error) {
+          lookupError = error?.message || String(error);
+        }
+      }
+      const delay = Math.min(750, deadline - Date.now());
+      if (delay > 0) await sleep(delay);
+    }
+    if (observedStatus) throw new Error(`SDx still showed ${observedStatus.toUpperCase()} after the save.`);
+    const detail = lookupError ? ` ${lookupError}` : '';
+    throw new Error(`SDx did not return a readable status for this IWP within 12 seconds.${detail}`);
   }
 
   async function runBulkStatusUpdate(packages, target, config) {
@@ -1607,8 +1682,9 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
           const currentOption = select.selectedOptions[0];
           const from = clean(currentOption.textContent);
           const options = [...select.options].filter(option => option.value && !option.matches(':disabled') &&
-            workPackageStatusCode(option) === targetKey);
-          if (workPackageStatusCode(currentOption) === targetKey) {
+            workPackageStatusCode(option.textContent) === targetKey);
+          const currentCode = workPackageStatusCode(currentOption.textContent);
+          if (currentCode === targetKey) {
             unchanged++;
             setProgress(`${wp.name} is already ${target}.`);
           } else if (select.matches(':disabled') || options.length !== 1) {
@@ -1625,9 +1701,11 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
             findResultsRow();
             const draft = statusSelect(wizard);
             if (draft?.value !== options[0].value || draft.matches(':disabled') ||
-                workPackageStatusCode(draft.selectedOptions[0]) !== targetKey) {
+                workPackageStatusCode(draft.selectedOptions[0]?.textContent) !== targetKey) {
               throw new Error('SDx did not accept the status selection.');
             }
+            const readGridStatus = currentCode && workPackageGridStatus(findResultsRow) === currentCode
+              ? () => workPackageGridStatus(findResultsRow) : null;
             setStatus(`Saving ${target} for ${wp.name}…`);
             const saving = wizard;
             wizard = null;
@@ -1635,20 +1713,15 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
             clickUi(update, 'Update button');
             await waitForUi(() => !saving.isConnected, 'Update form to close after saving', 60000);
 
-            setStatus(`Verifying ${wp.name}…`);
-            wizard = await openStatusWizard();
-            const saved = await readStatus(wizard);
-            const savedOption = saved.selectedOptions[0];
-            if (workPackageStatusCode(savedOption) !== targetKey) {
-              throw new Error(`SDx reopened the IWP with the status ${clean(savedOption.textContent)}.`);
-            }
+            setStatus(`Verifying saved status for ${wp.name} (up to 12 seconds)…`);
+            await verifySavedWorkPackageStatus(wp, targetKey, readGridStatus);
             awaitingVerification = false;
             updated++;
             setProgress(`${wp.name} · ${from} → ${target}`);
           }
           const finished = wizard;
           wizard = null;
-          await discardWizard(finished);
+          if (finished) await discardWizard(finished);
         } catch (error) {
           if (wizard?.isConnected) await discardWizard(wizard).catch(() => {});
           const outcome = awaitingVerification ? ' The save could not be verified. Check this IWP in SDx before retrying.' : '';
