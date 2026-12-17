@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SDX IWP Helper
 // @namespace    https://burnsmcd.com
-// @version      0.10.7
-// @description  Bulk create and update work packages, associate drawing lists, stamp drawing ZIPs, and flag superseded revisions.
+// @version      0.11.0
+// @description  Bulk create work packages, update IWP status, associate drawings, stamp drawing ZIPs, and flag superseded revisions.
 // @match        https://*.intergraphsmartcloud.com/*
 // @grant        none
 // @require      https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js
@@ -46,13 +46,14 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
   window.__sdxWpStampedDrawingsLoaded = true;
   try { if (window.self !== window.top) return; } catch (_) { return; }
 
-  const VERSION = '0.10.7';
+  const VERSION = '0.11.0';
   const BUTTON_ID = 'sdx-iwp-tools-button';
   const TOOLBAR_ID = 'sdx-iwp-helper-toolbar';
   const MENU_ID = 'sdx-iwp-helper-menu';
   const DOWNLOAD_DIALOG_ID = 'sdx-iwp-download-dialog';
   const BULK_DIALOG_ID = 'sdx-iwp-bulk-dialog';
   const BULK_CREATE_DIALOG_ID = 'sdx-iwp-bulk-create-dialog';
+  const BULK_STATUS_DIALOG_ID = 'sdx-iwp-bulk-status-dialog';
   const PANEL_ID = 'sdx-wp-stamped-zip-panel';
   const SETTINGS_KEY = 'sdx-iwp-helper-settings-v1';
   const CHECKBOX_SELECTOR = 'input[type="checkbox"].mdc-checkbox__native-control';
@@ -533,27 +534,37 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
       /Results\s*:\s*Document Revisions/i.test(dialog.querySelector('h1')?.textContent || ''));
   }
 
-  async function discardWizard() {
+  async function discardWizard(wizard) {
     const chooser = revisionChooser();
     if (chooser) {
       const cancel = [...chooser.querySelectorAll('button')].find(button => clean(button.textContent) === 'Cancel');
       if (cancel) clickUi(cancel, 'revision results Cancel button');
       await waitForUi(() => !revisionChooser(), 'revision chooser to close', 5000).catch(() => {});
     }
-    const wizard = document.querySelector('sda-edit-obj-modal-view');
-    if (!wizard) return;
+    wizard ??= document.querySelector('sda-edit-obj-modal-view');
+    if (!wizard?.isConnected) return;
+    const visibleYesButtons = () => [...document.querySelectorAll('button')]
+      .filter(button => clean(button.textContent) === 'Yes' && button.getBoundingClientRect().width > 0);
+    const existingButtons = new Set(visibleYesButtons());
     clickUi(wizardButton(wizard, 'Cancel'), 'Update form Cancel button');
-    const yes = await waitForUi(() => [...document.querySelectorAll('button')]
-      .find(button => clean(button.textContent) === 'Yes' && button.getBoundingClientRect().width > 0),
-    'discard confirmation', 5000).catch(() => null);
-    if (yes) clickUi(yes, 'discard confirmation');
+    const result = await waitForUi(() => {
+      if (!wizard.isConnected) return { closed: true };
+      const yes = visibleYesButtons().find(button => !existingButtons.has(button));
+      return yes && { yes };
+    }, 'Update form to close or show discard confirmation', 10000);
+    if (result.yes) {
+      clickUi(result.yes, 'discard confirmation');
+      await waitForUi(() => !wizard.isConnected, 'Update form to close after discarding', 10000);
+    }
   }
 
-  async function openUpdateWizard(wp) {
+  async function openUpdateWizard(wp, {
+    findResultsRow = () => [...document.querySelectorAll('.k-grid-content-locked tr[data-uid]')]
+      .find(row => workPackageNameFromRow(row) === wp.name),
+    formReady = wizard => wizard.querySelector('input[placeholder="Search Document Revisions"]')
+  } = {}) {
     if (onWorkPackageResultsPage()) {
-      const findRow = () => [...document.querySelectorAll('.k-grid-content-locked tr[data-uid]')]
-        .find(row => workPackageNameFromRow(row) === wp.name);
-      const row = findRow();
+      const row = findResultsRow();
       const nameCell = row?.querySelector('td[id^="locked_datacell_"][id$="_1"]');
       if (!row || clean(nameCell?.textContent) !== wp.name) {
         throw new Error(`Could not find the SDx results row for ${wp.name}. No update was saved.`);
@@ -578,7 +589,7 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
       const findActionsMenu = () => [...document.querySelectorAll('sda-content-menu .content-menu--open')]
         .find(menu => clean(menu.querySelector('header.content-header')?.getAttribute('title')) === wp.name);
       if (!findActionsMenu()) {
-        const action = findRow()?.querySelector('td[id^="locked_datacell_"][id$="_0"] .action-cell-button');
+        const action = findResultsRow()?.querySelector('td[id^="locked_datacell_"][id$="_0"] .action-cell-button');
         clickUi(action, `${wp.name} results row Actions icon`);
       }
       const actionsMenu = await waitForUi(findActionsMenu, `${wp.name} Actions menu`);
@@ -605,7 +616,7 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
     }
     const wizard = await waitForUi(() => {
       const wizard = document.querySelector('sda-edit-obj-modal-view');
-      return wizard?.querySelector('input[placeholder="Search Document Revisions"]') ? wizard : null;
+      return wizard && formReady(wizard) ? wizard : null;
     }, 'Update form');
     if (clean(wizard.querySelector('h1')?.textContent) !== `Update ${wp.name}`) {
       throw new Error(`SDx opened the wrong work package Update form. No update was saved.`);
@@ -819,7 +830,7 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
     return existing;
   }
 
-  function createFormField(wizard, label) {
+  function wizardFormField(wizard, label) {
     return [...wizard.querySelectorAll('.form__content')].find(field =>
       clean(field.querySelector('.form__title')?.textContent) === `${label}:`);
   }
@@ -851,11 +862,11 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
   async function createGeneralWorkPackage(entry, token, config) {
     const wizard = await openGeneralWorkPackageCreateForm();
     const fields = await waitForUi(() => {
-      const name = createFormField(wizard, 'Name')?.querySelector('input.string-input');
-      const description = createFormField(wizard, 'Description')?.querySelector('input.string-input');
-      const status = createFormField(wizard, 'Status')?.querySelector('select.enum-select');
-      const organization = createFormField(wizard, 'Originating organization')?.querySelector('select.rel-pick__select');
-      const contract = createFormField(wizard, 'Contract')?.querySelector('select.rel-pick__select');
+      const name = wizardFormField(wizard, 'Name')?.querySelector('input.string-input');
+      const description = wizardFormField(wizard, 'Description')?.querySelector('input.string-input');
+      const status = wizardFormField(wizard, 'Status')?.querySelector('select.enum-select');
+      const organization = wizardFormField(wizard, 'Originating organization')?.querySelector('select.rel-pick__select');
+      const contract = wizardFormField(wizard, 'Contract')?.querySelector('select.rel-pick__select');
       return name && description && status && organization && contract &&
         { name, description, status, organization, contract };
     }, `General Work Package fields for “${entry.name}”`);
@@ -1443,6 +1454,190 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
       if (wizard?.isConnected) await discardWizard().catch(() => {});
       setStatus(error?.message || String(error), true);
     } finally {
+      busy = false;
+      updateButton();
+    }
+  }
+
+  function openBulkStatusDialog() {
+    if (busy || !onWorkPackageResultsPage() || document.getElementById(BULK_STATUS_DIALOG_ID)) return;
+    const returnFocus = document.getElementById(BUTTON_ID);
+    closeMenu();
+    const packages = selectedWorkPackages();
+    if (!packages.length) {
+      openPanel();
+      setStatus('Check the IWPs you want to update in the results grid.', true);
+      return;
+    }
+
+    const config = currentConfigKey();
+    const dialog = document.createElement('dialog');
+    dialog.id = BULK_STATUS_DIALOG_ID;
+    dialog.setAttribute('aria-labelledby', `${BULK_STATUS_DIALOG_ID}-heading`);
+    dialog.innerHTML = `
+      <style>
+        #${BULK_STATUS_DIALOG_ID} { box-sizing:border-box; width:460px; max-width:calc(100vw - 32px); max-height:calc(100vh - 32px); padding:0; border:1px solid #A1AFB3; border-radius:6px; color:#0A0817; background:#fff; font:14px/1.4 Arial,sans-serif; }
+        #${BULK_STATUS_DIALOG_ID}::backdrop { background:#002D5980; }
+        #${BULK_STATUS_DIALOG_ID} h2 { padding:14px 18px; margin:0; background:#002D59; color:#fff; font-size:18px; }
+        #${BULK_STATUS_DIALOG_ID} form { padding:16px 18px; }
+        #${BULK_STATUS_DIALOG_ID} ul { box-sizing:border-box; padding:8px 8px 8px 28px; margin:6px 0 14px; max-height:180px; overflow:auto; overflow-wrap:anywhere; background:#E3E8E8; }
+        #${BULK_STATUS_DIALOG_ID} select { display:block; box-sizing:border-box; width:100%; min-height:36px; padding:4px 8px; margin:4px 0 16px; color:#0A0817; border:1px solid #4D5E66; background:#fff; font:inherit; }
+        #${BULK_STATUS_DIALOG_ID} footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+        #${BULK_STATUS_DIALOG_ID} button { min-height:36px; padding:6px 12px; border:1px solid #A1AFB3; border-radius:3px; background:#fff; color:#002D59; font:inherit; cursor:pointer; }
+        #${BULK_STATUS_DIALOG_ID} button[type="submit"] { background:#0066FF; border-color:#0066FF; color:#fff; font-weight:700; }
+        #${BULK_STATUS_DIALOG_ID} button[type="submit"]:hover:not(:disabled) { background:#004ACC; border-color:#004ACC; }
+        #${BULK_STATUS_DIALOG_ID} button:disabled { background:#E3E8E8; border-color:#A1AFB3; color:#4D5E66; cursor:default; }
+      </style>
+      <h2 id="${BULK_STATUS_DIALOG_ID}-heading">Bulk Update IWP Status</h2>
+      <form>
+        <strong>${packages.length} selected IWP${packages.length === 1 ? '' : 's'}</strong>
+        <ul></ul>
+        <label>New status
+          <select required autofocus><option value="">Choose a status</option></select>
+        </label>
+        <footer>
+          <button type="button">Cancel</button>
+          <button type="submit" disabled>Apply status in SDx</button>
+        </footer>
+      </form>`;
+    const list = dialog.querySelector('ul');
+    for (const wp of packages) {
+      const item = document.createElement('li');
+      item.textContent = wp.name;
+      list.append(item);
+    }
+    const select = dialog.querySelector('select');
+    for (const status of statuses) {
+      select.add(new Option(status[0].toUpperCase() + status.slice(1), status));
+    }
+    const apply = dialog.querySelector('[type="submit"]');
+    select.addEventListener('change', () => { apply.disabled = !select.value; });
+    dialog.querySelector('[type="button"]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      returnFocus?.focus();
+    });
+    dialog.querySelector('form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (busy || !statuses.includes(select.value)) return;
+      const target = select.selectedOptions[0].textContent;
+      dialog.close();
+      runBulkStatusUpdate(packages, target, config);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  async function runBulkStatusUpdate(packages, target, config) {
+    const panel = openPanel();
+    document.getElementById(`${PANEL_ID}-log`).replaceChildren();
+    if (!onWorkPackageResultsPage() || currentConfigKey() !== config ||
+        document.querySelector('sda-edit-obj-modal-view, sda-create-class-obj-modal')) {
+      setStatus('Return to the original results grid and close any SDx form before starting the batch.', true);
+      return;
+    }
+    busy = true;
+    const closePanel = panel.querySelector('button');
+    closePanel.disabled = true;
+    updateButton();
+    const targetKey = target.toLowerCase();
+    let updated = 0;
+    let unchanged = 0;
+    let unavailable = 0;
+    let stopped = false;
+    let remaining = 0;
+    try {
+      for (const [index, wp] of packages.entries()) {
+        const findResultsRow = () => {
+          if (!onWorkPackageResultsPage() || currentConfigKey() !== config) {
+            throw new Error('The SDx results configuration changed.');
+          }
+          const matches = [...document.querySelectorAll('.k-grid-content-locked tr[data-uid]')]
+            .filter(row => workPackageNameFromRow(row) === wp.name);
+          if (matches.length !== 1) throw new Error('The IWP must have one exact row in the results grid.');
+          const item = rowData(matches[0]);
+          const rowId = clean(item && (item.OBID || item.Id || item.id));
+          const rowConfig = item?.Config || item?.SPFConfigUID || currentEntityType()?.config?.key || null;
+          if ((wp.id && rowId !== clean(wp.id)) || rowConfig !== wp.config) {
+            throw new Error('The results row differs from the selected IWP.');
+          }
+          return matches[0];
+        };
+        const openStatusWizard = async () => {
+          findResultsRow();
+          if (document.querySelector('sda-edit-obj-modal-view, sda-create-class-obj-modal')) {
+            throw new Error('An SDx form is already open.');
+          }
+          return openUpdateWizard(wp, { findResultsRow, formReady: form => clean(form.querySelector('h1')?.textContent) });
+        };
+        const statusSelect = form => wizardFormField(form, 'Status')?.querySelector('select');
+        const readStatus = async form => waitForUi(() => {
+          if (!form.isConnected) throw new Error('The SDx Update form closed while reading its status.');
+          const select = statusSelect(form);
+          return select?.value && clean(select.selectedOptions[0]?.textContent) && select;
+        }, `Status field with a selected value for ${wp.name}`, 15000);
+        let wizard = null;
+        let awaitingVerification = false;
+        try {
+          setStatus(`Checking ${wp.name} (${index + 1} of ${packages.length})…`);
+          wizard = await openStatusWizard();
+          const select = await readStatus(wizard);
+          const from = clean(select.selectedOptions[0].textContent);
+          const options = [...select.options].filter(option => option.value && !option.matches(':disabled') &&
+            clean(option.textContent).toLowerCase() === targetKey);
+          if (from.toLowerCase() === targetKey) {
+            unchanged++;
+            setProgress(`${wp.name} is already ${target}.`);
+          } else if (select.matches(':disabled') || options.length !== 1) {
+            unavailable++;
+            setProgress(`WARNING: ${wp.name} · SDx did not offer ${target} as an editable status from ${from}.`);
+          } else {
+            select.value = options[0].value;
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            const update = await waitForUi(() => {
+              if (!wizard.isConnected) throw new Error('The SDx Update form closed before saving.');
+              const button = wizardButton(wizard, 'Update');
+              return button && !button.matches(':disabled') && button;
+            }, `Update button for ${wp.name}`, 15000);
+            findResultsRow();
+            const draft = statusSelect(wizard);
+            if (draft?.value !== options[0].value || draft.matches(':disabled')) {
+              throw new Error('SDx did not accept the status selection.');
+            }
+            setStatus(`Saving ${target} for ${wp.name}…`);
+            const saving = wizard;
+            wizard = null;
+            awaitingVerification = true;
+            clickUi(update, 'Update button');
+            await waitForUi(() => !saving.isConnected, 'Update form to close after saving', 60000);
+
+            setStatus(`Verifying ${wp.name}…`);
+            wizard = await openStatusWizard();
+            const saved = await readStatus(wizard);
+            const savedStatus = clean(saved.selectedOptions[0].textContent);
+            if (savedStatus.toLowerCase() !== targetKey) {
+              throw new Error(`SDx reopened the IWP with the status ${savedStatus}.`);
+            }
+            awaitingVerification = false;
+            updated++;
+            setProgress(`${wp.name} · ${from} → ${target}`);
+          }
+          const finished = wizard;
+          wizard = null;
+          await discardWizard(finished);
+        } catch (error) {
+          if (wizard?.isConnected) await discardWizard(wizard).catch(() => {});
+          const outcome = awaitingVerification ? ' The save could not be verified. Check this IWP in SDx before retrying.' : '';
+          setProgress(`WARNING: ${wp.name} · ${error?.message || String(error)}${outcome}`);
+          stopped = true;
+          remaining = packages.length - index - 1;
+          break;
+        }
+      }
+      const summary = `${updated} updated, ${unchanged} already ${target}, ${unavailable} unavailable`;
+      setStatus(stopped ? `Batch stopped. ${summary}. ${remaining} remaining.` : `Finished. ${summary}.`, stopped || unavailable > 0);
+    } finally {
+      closePanel.disabled = false;
       busy = false;
       updateButton();
     }
@@ -2046,6 +2241,15 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
     menu.appendChild(bulk);
     menu.appendChild(bulkHelp);
 
+    if (onWorkPackageResultsPage()) {
+      const bulkStatus = document.createElement('button');
+      bulkStatus.type = 'button';
+      bulkStatus.textContent = 'Bulk Update IWP Status';
+      bulkStatus.style.cssText = 'display:flex!important;box-sizing:border-box!important;width:100%!important;height:auto!important;min-height:44px!important;align-items:center;justify-content:center;border:1px solid #0066FF;border-radius:3px;background:#fff;color:#002D59;padding:9px;cursor:pointer;font:700 13px/1.25 Arial,sans-serif!important;text-align:center;white-space:normal!important;margin:8px 0 11px;';
+      bulkStatus.addEventListener('click', openBulkStatusDialog);
+      menu.appendChild(bulkStatus);
+    }
+
     const colorTitle = document.createElement('div');
     colorTitle.textContent = 'Highlight WPs with superseded documents';
     colorTitle.style.cssText = 'font-weight:700;border-top:1px solid #ddd;padding-top:11px;margin-bottom:7px;';
@@ -2132,6 +2336,7 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
     if (button.textContent !== 'IWP TOOLS') button.textContent = 'IWP TOOLS';
     button.title = 'Open IWP tools';
     button.disabled = busy;
+    document.getElementById(`${MENU_ID}-toggle`).disabled = busy;
     positionMenu();
   }
 

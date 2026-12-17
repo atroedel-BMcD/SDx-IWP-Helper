@@ -1,8 +1,8 @@
 # SDX IWP Helper
 
-A Tampermonkey userscript for SDx work packages (IWPs). It bulk creates IWPs from a CSV, associates drawing lists with existing IWPs, highlights packages with superseded documents, downloads stamped PDF drawings as ZIP files, and helps replace superseded document associations with current revisions.
+A Tampermonkey userscript for SDx work packages (IWPs). It bulk creates IWPs from a CSV, updates the status of selected IWPs, associates drawing lists with existing IWPs, highlights packages with superseded documents, downloads stamped PDF drawings as ZIP files, and helps replace superseded document associations with current revisions.
 
-The current userscript version is **0.10.7**. The script is in [SDx-WP-Stamped-Drawings.user.js](SDx-WP-Stamped-Drawings.user.js).
+The current userscript version is **0.11.0**. The script is in [SDx-WP-Stamped-Drawings.user.js](SDx-WP-Stamped-Drawings.user.js).
 
 ## Install
 
@@ -17,6 +17,7 @@ The script runs on matching `intergraphsmartcloud.com` pages. It requires access
 | Feature | What it does |
 | --- | --- |
 | Bulk IWP creation | Accepts a CSV with `Package Number`, `Description`, and optional `Contract Number` by drag and drop or file picker. Package Number becomes the SDx Name; Description becomes the SDx Description. The helper checks names in the current configuration, then creates each package through SDx's native General Work Package form so its Planned status and originating organization are populated. Each saved package is verified before continuing. |
+| Bulk IWP status update | Sets one status across checked IWPs through their native SDx Update forms. The helper verifies each save and reports packages that already have the status or cannot be changed to it. |
 | Superseded row highlighting | Checks SDx's **Superseded Documents** widget for work packages visible in the results grid. Packages with a count above zero are yellow when **Planned** and red when **Active** or **Executed**, by default. |
 | Stamp and download | Creates a separate ZIP for each selected work package. Each attached PDF is stamped in red at the upper right of every page with `WP # <work package name> CONTROLLED` and the local stamping date beneath it as `STAMPED MM/DD/YY`. Every ZIP also includes a blue-banded, landscape 11×17 controlled drawing list with Alt Doc Name, Drawing Title, Rev, and a QR code linking to that IWP's SDx detail page with the right panel; long lists continue on additional pages. |
 | Bulk IWP Drawing Association | Accepts a two-column CSV (`IWP Name`, `Alt Doc Name`) by drag and drop or file picker, checks that each exact IWP name exists in SDx and is visible in the current results grid, then uses each IWP's Update form to select current drawing revisions and add them together. Missing drawings and already-associated current drawings are skipped and reported. Each IWP change needs confirmation before SDx saves it. |
@@ -36,6 +37,13 @@ Only documents with an attached PDF file are included in stamped ZIPs. Other fil
 5. Refresh the results page to see the new packages.
 
 This workflow creates General Work Packages only. It does not add drawings or set discipline or owning group.
+
+## Update the status of selected IWPs
+
+1. Open **Results: General Work Packages**. Use results that will still show the selected IWPs after their status changes so the helper can reopen them to verify the saves.
+2. Check the IWPs you want to update. Choose **IWP TOOLS** → **Bulk Update IWP Status**.
+3. Review the checked package names and choose **Planned**, **Active**, or **Executed**. Select **Apply status in SDx** to start the batch.
+4. Review the results in the IWP tools status panel. The helper skips IWPs already at the chosen status and IWPs whose SDx Update form disallows the change. If a save cannot be verified or the batch encounters another error, it stops at that package. Earlier verified changes remain saved. Check the named IWP in SDx before retrying.
 
 ## Download stamped drawings
 
