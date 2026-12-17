@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SDX IWP Helper
 // @namespace    https://burnsmcd.com
-// @version      0.11.0
+// @version      0.11.1
 // @description  Bulk create work packages, update IWP status, associate drawings, stamp drawing ZIPs, and flag superseded revisions.
 // @match        https://*.intergraphsmartcloud.com/*
 // @grant        none
@@ -46,7 +46,7 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
   window.__sdxWpStampedDrawingsLoaded = true;
   try { if (window.self !== window.top) return; } catch (_) { return; }
 
-  const VERSION = '0.11.0';
+  const VERSION = '0.11.1';
   const BUTTON_ID = 'sdx-iwp-tools-button';
   const TOOLBAR_ID = 'sdx-iwp-helper-toolbar';
   const MENU_ID = 'sdx-iwp-helper-menu';
@@ -558,6 +558,15 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
     }
   }
 
+  function visibleMenuActions(menu) {
+    return [...(menu?.querySelectorAll('mat-tree-node, button, [role="menuitem"], [role="treeitem"]') || [])]
+      .filter(action => action.getClientRects().length && getComputedStyle(action).visibility === 'visible');
+  }
+
+  function menuActionLabels(action) {
+    return [action.getAttribute('aria-label'), action.getAttribute('title'), action.innerText].map(clean).filter(Boolean);
+  }
+
   async function openUpdateWizard(wp, {
     findResultsRow = () => [...document.querySelectorAll('.k-grid-content-locked tr[data-uid]')]
       .find(row => workPackageNameFromRow(row) === wp.name),
@@ -587,15 +596,24 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
         return sidePanelWorkPackage()?.name === wp.name;
       }, `${wp.name} side panel`);
       const findActionsMenu = () => [...document.querySelectorAll('sda-content-menu .content-menu--open')]
-        .find(menu => clean(menu.querySelector('header.content-header')?.getAttribute('title')) === wp.name);
+        .find(menu => menu.getClientRects().length &&
+          clean(menu.querySelector('header.content-header')?.getAttribute('title')) === wp.name);
       if (!findActionsMenu()) {
         const action = findResultsRow()?.querySelector('td[id^="locked_datacell_"][id$="_0"] .action-cell-button');
         clickUi(action, `${wp.name} results row Actions icon`);
       }
-      const actionsMenu = await waitForUi(findActionsMenu, `${wp.name} Actions menu`);
-      const updateAction = await waitForUi(() => [...actionsMenu.querySelectorAll('mat-tree-node')]
-        .find(node => /^Update(?:…|\.\.\.)$/.test(clean(node.getAttribute('title') || node.textContent))),
-      `${wp.name} Update action`);
+      await waitForUi(findActionsMenu, `${wp.name} Actions menu`);
+      const updateAction = await waitForUi(() => {
+        const matches = visibleMenuActions(findActionsMenu()).filter(action =>
+          !action.closest(':disabled, [aria-disabled="true"]') &&
+          menuActionLabels(action).some(label => /^Update(?:\s*(?:…|\.\.\.))?$/i.test(label)));
+        const controls = matches.filter(action => !matches.some(other => other !== action && action.contains(other)));
+        return controls.length === 1 && controls[0];
+      }, `${wp.name} Update action`).catch(error => {
+        const labels = [...new Set(visibleMenuActions(findActionsMenu()).map(action => menuActionLabels(action)[0]).filter(Boolean))];
+        const actions = labels.length ? ` Actions shown include ${labels.slice(0, 10).join(', ')}.` : '';
+        throw new Error(`SDx did not expose one enabled Update action for ${wp.name}.${actions}`, { cause: error });
+      });
       clickUi(updateAction, 'Update action');
     } else {
       const visibleActionIcon = () => [...document.querySelectorAll('image.main-menu-icon')]
@@ -1528,6 +1546,10 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
     dialog.showModal();
   }
 
+  function workPackageStatusCode(option) {
+    return clean(option?.textContent).split(',', 1)[0].trim().toLowerCase();
+  }
+
   async function runBulkStatusUpdate(packages, target, config) {
     const panel = openPanel();
     document.getElementById(`${PANEL_ID}-log`).replaceChildren();
@@ -1582,10 +1604,11 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
           setStatus(`Checking ${wp.name} (${index + 1} of ${packages.length})…`);
           wizard = await openStatusWizard();
           const select = await readStatus(wizard);
-          const from = clean(select.selectedOptions[0].textContent);
+          const currentOption = select.selectedOptions[0];
+          const from = clean(currentOption.textContent);
           const options = [...select.options].filter(option => option.value && !option.matches(':disabled') &&
-            clean(option.textContent).toLowerCase() === targetKey);
-          if (from.toLowerCase() === targetKey) {
+            workPackageStatusCode(option) === targetKey);
+          if (workPackageStatusCode(currentOption) === targetKey) {
             unchanged++;
             setProgress(`${wp.name} is already ${target}.`);
           } else if (select.matches(':disabled') || options.length !== 1) {
@@ -1601,7 +1624,8 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
             }, `Update button for ${wp.name}`, 15000);
             findResultsRow();
             const draft = statusSelect(wizard);
-            if (draft?.value !== options[0].value || draft.matches(':disabled')) {
+            if (draft?.value !== options[0].value || draft.matches(':disabled') ||
+                workPackageStatusCode(draft.selectedOptions[0]) !== targetKey) {
               throw new Error('SDx did not accept the status selection.');
             }
             setStatus(`Saving ${target} for ${wp.name}…`);
@@ -1614,9 +1638,9 @@ var qrcode=function(){function i(t,r){function a(t,r){l=function(t){for(var r=ne
             setStatus(`Verifying ${wp.name}…`);
             wizard = await openStatusWizard();
             const saved = await readStatus(wizard);
-            const savedStatus = clean(saved.selectedOptions[0].textContent);
-            if (savedStatus.toLowerCase() !== targetKey) {
-              throw new Error(`SDx reopened the IWP with the status ${savedStatus}.`);
+            const savedOption = saved.selectedOptions[0];
+            if (workPackageStatusCode(savedOption) !== targetKey) {
+              throw new Error(`SDx reopened the IWP with the status ${clean(savedOption.textContent)}.`);
             }
             awaitingVerification = false;
             updated++;
